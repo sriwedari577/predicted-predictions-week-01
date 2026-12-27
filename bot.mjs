@@ -199,6 +199,29 @@ export function watchdogGate(ctx, nowMs, maxMs = 120000, heartbeat = ctx?.heartb
   if (stale) setLatch(ctx, 'watchdog-stale');
   return stale;
 }
+// rev14: a watchdog-only latch from a previous process (rev13 heartbeat
+// never updated in ctx, so it latched permanently) is safe to clear on
+// restart when nothing else is pending/unknown/torn. Any other latch
+// reason keeps the bot latched for manual reconcile.
+export function watchdogOnlyLatch(prior) {
+  return !!prior?.latched && !prior.torn && !prior.pending?.size
+    && !prior.unknown?.size && prior.latchReasons?.size === 1
+    && prior.latchReasons.has('watchdog-stale');
+}
+// rev14: retry only idempotent reads; label timeouts with the endpoint.
+export async function fetchRetry(fn, label, tries = 3) {
+  let last;
+  for (let i = 0; i < tries; i++) {
+    try { return await fn(); }
+    catch (err) {
+      last = err;
+      const retryable = /timeout|aborted|fetch failed|ECONNRESET|ETIMEDOUT|HTTP 5\d\d/.test(err.message);
+      if (!retryable || i === tries - 1) break;
+      await new Promise((r) => setTimeout(r, 1000 * (i + 1)));
+    }
+  }
+  throw new Error(`${label}: ${last.message}`);
+}
 
 // ---- journal: append-only, fsync file+dir, O_EXCL lock, replay on restart ----
 function fsyncDir(path) {
@@ -226,7 +249,7 @@ export function readJournal(journalPath, commit8) {
   // newline (crash mid-append), RESULT unknown, or RESULT/FILL without a
   // prior INTENT latch the bot (entries blocked, verified flatten allowed)
   // instead of silently clearing pending (rev10 fail-open).
-  const state = { n: 0, latched: false, fills: new Set(), pending: new Set(), acked: new Set(),
+  const state = { n: 0, latched: false, latchReasons: new Set(), fills: new Set(), pending: new Set(), acked: new Set(),
     unknown: new Set(), torn: false, tornLines: 0,
     baselineEquity: null, turnoverUsd: 0, byEvent: new Map(),
     reduceReserved: new Map(), pendingReduce: new Map() };
@@ -294,8 +317,8 @@ export function readJournal(journalPath, commit8) {
       const v = Number(m[1]);
       if (!Number.isFinite(v) || v <= 0) torn();
       else if (state.baselineEquity === null) state.baselineEquity = v;
-    } else if (/^LATCH [a-z0-9][a-z0-9-]*$/.test(line)) state.latched = true;
-    else if (/^UNLATCH [a-z0-9][a-z0-9-]*$/.test(line)) { if (!state.torn && !state.unknown.size) state.latched = false; }
+    } else if (/^LATCH ([a-z0-9][a-z0-9-]*)$/.test(line)) { state.latched = true; state.latchReasons.add(line.slice(6)); }
+    else if (/^UNLATCH [a-z0-9][a-z0-9-]*$/.test(line)) { state.latchReasons.clear(); if (!state.torn && !state.unknown.size) state.latched = false; }
     else torn();
   }
   return state;

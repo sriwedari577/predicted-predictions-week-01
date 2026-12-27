@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { CFG, acceptContract, canonicalEvent, classifyResult, decide, eventUsdOf, fillsGateStatus, flattenOrders, exitPhase, gammaGate, gammaScanGate, journalAppend, ledgerFromPositions, makeTagger, projectedAggUsd, readJournal, reconcileReduceReserved, recordFill, riskGate, setLatch, stakeUsd, tag, watchdogGate, watchdogStale } from './bot.mjs';
+import { CFG, acceptContract, canonicalEvent, classifyResult, decide, eventUsdOf, fillsGateStatus, flattenOrders, exitPhase, gammaGate, gammaScanGate, journalAppend, ledgerFromPositions, makeTagger, projectedAggUsd, readJournal, reconcileReduceReserved, recordFill, riskGate, setLatch, stakeUsd, tag, watchdogGate, watchdogOnlyLatch, fetchRetry, watchdogStale } from './bot.mjs';
 
 let p = 0, f = 0;
 const ck = (n, c) => { c ? p++ : f++; console.log(c ? 'ok' : 'FAIL', n); };
@@ -305,5 +305,26 @@ ck('rev11 reduce reservation persists cross-cycle stale snapshot', out.cross1.ok
 ck('rev11 reservation released when snapshot shrinks + openOrders reconcile', out.cross3.ok && out.openOrdersClears);
 ck('rev13 garbage partial latch no ledger + filled-short latch', !out.garbagePartial.ok && out.garbagePartial.why==='result-unknown' && out.garbagePartialLatched && out.garbagePartialLedger===0 && out.filledShort.ok && out.filledShort.partial && out.filledShortLatched && out.filledShortLedger===10);
 ck('rev13 gamma choke entry blocked held reduce sends', out.gammaEntry==='gamma-block' && out.gammaReduce.ok);
+
+ck('rev14 watchdog-only latch clearable, other latch not', (() => {
+  const dir = mkdtempSync(join(tmpdir(), 'rev14-'));
+  const j1 = join(dir, 'a.log'); journalAppend(j1, 'EQUITY baseline 100000'); journalAppend(j1, 'LATCH watchdog-stale');
+  const j2 = join(dir, 'b.log'); journalAppend(j2, 'LATCH result-unknown');
+  const j3 = join(dir, 'c.log'); journalAppend(j3, 'LATCH watchdog-stale'); journalAppend(j3, 'UNLATCH watchdog-stale-rev14');
+  return watchdogOnlyLatch(readJournal(j1, 'abcd1234')) && !watchdogOnlyLatch(readJournal(j2, 'abcd1234'))
+    && readJournal(j3, 'abcd1234').latched === false;
+})());
+ck('rev14 fetchRetry recovers timeout + labels endpoint', await (async () => {
+  let n = 0;
+  const v = await fetchRetry(async () => { if (++n < 3) throw new Error('The operation was aborted due to timeout'); return 42; }, 'GET /v1/account');
+  let msg = '';
+  try { await fetchRetry(async () => { throw new Error('HTTP 400 bad'); }, 'GET /v1/positions'); } catch (e) { msg = e.message; }
+  return v === 42 && n === 3 && msg.startsWith('GET /v1/positions:');
+})());
+ck('rev14 runner heartbeat ctx update + first-cycle grace', (() => {
+  const r = readFileSync(new URL('./runner.mjs', import.meta.url), 'utf8');
+  return r.includes('ctx.heartbeat = Date.now()') && r.includes('ctx.cycles > 0')
+    && r.includes('heartbeat: Date.now(), cycles: 0') && r.includes('UNLATCH watchdog-stale-rev14');
+})());
 console.log(`${p} passed, ${f} failed`);
 process.exit(f ? 1 : 0);
