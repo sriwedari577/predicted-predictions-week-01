@@ -1,9 +1,9 @@
-// Live runner rev14 (Sri only). DRY_RUN default: prints plan, sends nothing.
+// Live runner rev15 (Sri only). DRY_RUN default: prints plan, sends nothing.
 // Live requires DRY_RUN=0 CT_API_KEY COMMIT8 (or RACE_COMMIT8) after
 // Reviewer GO + local check 0 + Sri bind. Key stays in env, never in repo.
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { CFG, acquireLock, decide, exitPhase, flattenOrders, journalAppend, gammaScanGate, ledgerFromPositions, makeTagger, readJournal, recordFill, reconcileReduceReserved, setLatch, runCycle, watchdogGate, watchdogOnlyLatch, fetchRetry, fillsGateStatus, mppmApprox } from './bot.mjs';
+import { CFG, acquireLock, decide, exitPhase, flattenOrders, journalAppend, gammaScanGate, instrumentsToMarkets, ledgerFromPositions, makeTagger, readJournal, recordFill, reconcileReduceReserved, setLatch, runCycle, watchdogGate, watchdogOnlyLatch, fetchRetry, fillsGateStatus, mppmApprox } from './bot.mjs';
 
 const base = (process.env.PREDICTED_API_URL || process.env.CT_API_URL || 'https://api.predicted.gg').replace(/\/+$/, '');
 const commit8 = (process.env.COMMIT8 || process.env.RACE_COMMIT8 || '').toLowerCase();
@@ -50,6 +50,15 @@ function symbolFor(slug, side, token) {
 }
 // Near-certain YES/NO contracts from Polymarket public books, priced live.
 async function scanMarkets() {
+  // rev15 primary: predicted.gg instruments (egress-safe, key already used
+  // for account/positions); Gamma/CLOB public scan is fallback only.
+  try {
+    const j = await api('/v1/instruments?asset_class=prediction&resolution_status=open');
+    const items = j.items ?? [];
+    const markets = instrumentsToMarkets(items);
+    console.log('scan stats source predicted-instruments scanned', items.length, 'curated', markets.length);
+    if (markets.length) return markets;
+  } catch (err) { console.warn('instruments scan failed, gamma fallback', err.message); }
   const out = [];
   let scanned = 0, gated = 0;
   for (let offset = 0; offset < 500; offset += 100) {

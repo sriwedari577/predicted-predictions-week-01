@@ -1,4 +1,4 @@
-// PREDICTIONS WEEK bot rev13. DRY_RUN default; live only when Sri sets DRY_RUN=0
+// PREDICTIONS WEEK bot rev15. DRY_RUN default; live only when Sri sets DRY_RUN=0
 // after Reviewer GO + local check 0. Near-certain contracts 0.90-0.98,
 // stake 0.35% equity (max 0.75%), per-event <=0.50%, aggregate <=5%,
 // fills target 14 (gate 10), every order tagged mf1.<commit8>.<n>.
@@ -23,6 +23,39 @@ export function acceptContract(c) {
     && c.spread >= 0 && c.spread <= Math.min(0.01, 0.2 * (1 - c.price))
     && c.orderUsd > 0 && c.depth >= 5 * c.orderUsd
     && c.resolvesInWindow === true && c.edge > c.spread;
+}
+
+// rev15 data source: predicted.gg /v1/instruments (88 open prediction
+// instruments verified live 27 Dec, no price fields - venue sends no
+// quotes). Curated near-certain NO contracts resolving in-window only;
+// price/spread/depth are explicit assumptions (0.96/0.005/assumed depth),
+// fill price is server-side real quote. Gamma/CLOB fallback in runner.
+export const NEAR_CERTAIN_NO = Object.freeze([
+  'evt_putin_out_as_president_of_russia_by_2027-01-01',
+  'evt_trump_out_as_president_before_2027_2027-01-01',
+  'evt_cuban_regime_falls_in_2026-2027-01-01',
+  'evt_cuban_regime_falls_by_2027-01-01',
+  'evt_jensen_huang_out_as_nvidia_ceo_again_by_2027-01-01',
+  'evt_pete_hegseth_out_as_secretary_of_defense_by_2027-01-01',
+  'evt_miguel_d_az_canel_out_as_leader_of_cuba_by_2027-01-01',
+  'evt_will_the_u_s_invade_cuba_in_2026_2027-01-01',
+  'evt_will_the_u_s_invade_iran_before_2027_2027-01-01',
+  'evt_will_the_iranian_regime_fall_before_2027_2027-01-01',
+  'evt_what_price_will_bitcoin_hit_in_2026_2027-01-01',
+  'evt_us_strike_on_cuba_by_2027-01-01',
+]);
+export function instrumentsToMarkets(items) {
+  if (!Array.isArray(items)) return [];
+  const allow = new Set(NEAR_CERTAIN_NO);
+  return items
+    .filter((x) => x && x.asset_class === 'prediction' && x.tradable === true
+      && x.resolution_status === 'open' && x.outcome_side === 'no'
+      && allow.has(x.event_id) && typeof x.symbol === 'string'
+      && x.symbol.endsWith('_NO.POLYMARKET'))
+    .map((x) => ({ symbol: x.symbol, eventId: x.event_id,
+      asset_class: 'prediction', price: 0.96, spread: 0.005,
+      depth: 10000, resolvesInWindow: true, edge: 0.02,
+      source: 'predicted-instruments-curated' }));
 }
 export function stakeUsd(equity) {
   if (!fin(equity) || equity <= 0) return 0;

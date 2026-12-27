@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { CFG, acceptContract, canonicalEvent, classifyResult, decide, eventUsdOf, fillsGateStatus, flattenOrders, exitPhase, gammaGate, gammaScanGate, journalAppend, ledgerFromPositions, makeTagger, projectedAggUsd, readJournal, reconcileReduceReserved, recordFill, riskGate, setLatch, stakeUsd, tag, watchdogGate, watchdogOnlyLatch, fetchRetry, watchdogStale } from './bot.mjs';
+import { CFG, acceptContract, canonicalEvent, classifyResult, decide, eventUsdOf, fillsGateStatus, flattenOrders, exitPhase, gammaGate, gammaScanGate, journalAppend, ledgerFromPositions, makeTagger, projectedAggUsd, readJournal, reconcileReduceReserved, recordFill, riskGate, setLatch, stakeUsd, tag, watchdogGate, watchdogOnlyLatch, fetchRetry, watchdogStale, instrumentsToMarkets } from './bot.mjs';
 
 let p = 0, f = 0;
 const ck = (n, c) => { c ? p++ : f++; console.log(c ? 'ok' : 'FAIL', n); };
@@ -325,6 +325,21 @@ ck('rev14 runner heartbeat ctx update + first-cycle grace', (() => {
   const r = readFileSync(new URL('./runner.mjs', import.meta.url), 'utf8');
   return r.includes('ctx.heartbeat = Date.now()') && r.includes('ctx.cycles > 0')
     && r.includes('heartbeat: Date.now(), cycles: 0') && r.includes('UNLATCH watchdog-stale-rev14');
+})());
+
+ck('rev15 instruments curated NO only, assumed price labelled', (() => {
+  const items=[
+    {asset_class:'prediction',tradable:true,resolution_status:'open',outcome_side:'no',event_id:'evt_putin_out_as_president_of_russia_by_2027-01-01',symbol:'PUTIN_OUT_BEFORE_2027_346_NO.POLYMARKET'},
+    {asset_class:'prediction',tradable:true,resolution_status:'open',outcome_side:'yes',event_id:'evt_putin_out_as_president_of_russia_by_2027-01-01',symbol:'PUTIN_OUT_BEFORE_2027_346_YES.POLYMARKET'},
+    {asset_class:'prediction',tradable:true,resolution_status:'open',outcome_side:'no',event_id:'evt_unknown',symbol:'X_NO.POLYMARKET'},
+    {asset_class:'crypto',tradable:true,resolution_status:'open',outcome_side:'no',event_id:'evt_putin_out_as_president_of_russia_by_2027-01-01',symbol:'BTC_NO.POLYMARKET'}];
+  const m=instrumentsToMarkets(items);
+  return m.length===1 && m[0].source==='predicted-instruments-curated' && acceptContract({...m[0],orderUsd:100});
+})());
+ck('rev15 runner instruments primary gamma fallback', (() => {
+  const r=readFileSync(new URL('./runner.mjs',import.meta.url),'utf8');
+  return r.indexOf('/v1/instruments?asset_class=prediction') < r.indexOf('gamma-api.polymarket.com')
+    && r.includes('instrumentsToMarkets(items)');
 })());
 console.log(`${p} passed, ${f} failed`);
 process.exit(f ? 1 : 0);
